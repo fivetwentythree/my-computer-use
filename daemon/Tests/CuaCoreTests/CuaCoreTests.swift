@@ -130,6 +130,104 @@ struct SecurityTests {
         #expect(missing.allowedBundleIDs.isEmpty)
     }
 
+    @Test("Policy TOML saveVerified writes 0600 atomically, rejects symlinks, and updates runtime")
+    func policySaveVerifiedAndAllowlistMutations() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mcu-allowlist-test-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let policyPath = dir.appendingPathComponent("policy.toml").path
+        let initial = DaemonPolicy(
+            allowedBundleIDs: ["com.apple.TextEdit"],
+            allowedTeamIDs: ["TEAM123456"],
+            pinnedClientCDHashes: ["deadbeef"],
+            allowCoordinateClicks: false,
+            maxSessionTTLSeconds: 900,
+            maxActionsPerSession: 75,
+            maxActionsPerMinute: 25,
+            axTimeoutSeconds: 2.0,
+            maxScreenshotDimension: 1280,
+            jpegQuality: 0.82,
+            redactSecrets: true
+        )
+        try DaemonPolicy.saveVerified(initial, to: policyPath)
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: policyPath)
+        #expect((attrs[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+        #expect(try DaemonPolicy.loadVerified(from: policyPath) == initial)
+
+        // Reject saving over a symlink or insecurely permissioned file.
+        let linkPath = dir.appendingPathComponent("link.toml").path
+        try FileManager.default.createSymbolicLink(
+            atPath: linkPath, withDestinationPath: policyPath)
+        #expect(throws: SecurityError.self) {
+            try DaemonPolicy.saveVerified(initial, to: linkPath)
+        }
+
+        // Runtime add/remove updates policy.toml, blocks hard-denied apps, and revokes sessions.
+        let sockDir = dir.appendingPathComponent("run")
+        let cfg = DaemonConfig(
+            socketDir: sockDir.path,
+            socketName: "allow.sock",
+            policy: initial,
+            requirePeerAuth: false
+        )
+        let daemon = DaemonRuntime(config: cfg, audit: AuditLogger(logDirectory: dir))
+        try daemon.start()
+        defer { daemon.stop() }
+
+        #expect(throws: SecurityError.appHardDenied("com.1password.1password")) {
+            _ = try daemon.addAllowedApp(
+                bundleID: "com.1password.1PASSWORD",
+                executableName: "1Password",
+                policyPath: policyPath
+            )
+        }
+
+        let afterAdd = try daemon.addAllowedApp(
+            bundleID: "dev.mycomputeruse.fixture",
+            executableName: "FixtureApp",
+            policyPath: policyPath
+        )
+        #expect(afterAdd.allowedBundleIDs.contains("dev.mycomputeruse.fixture"))
+        #expect(daemon.allowedBundleIDs() == ["com.apple.textedit", "dev.mycomputeruse.fixture"])
+
+        var fd: Int32 = -1
+        #expect(unsafe cua_connect_unix_socket(daemon.socketPath, 3000, &fd) == 0)
+        defer { close(fd) }
+        var buf = [UInt8](repeating: 0, count: 4096)
+        let createReq = RpcRequest(
+            id: 1,
+            method: "session.create",
+            params: ["allow_apps": .array([.string("dev.mycomputeruse.fixture")])]
+        )
+        try FrameCodec.writeFrame(fd: fd, payload: JSONEncoder().encode(createReq))
+        let createResp = try JSONDecoder().decode(
+            RpcResponse.self,
+            from: try FrameCodec.readFrame(fd: fd, buffer: &buf)
+        )
+        #expect(createResp.ok)
+        let sid = try #require(createResp.result?["session_id"]?.stringValue)
+
+        // Removing the app revokes the active session immediately.
+        let afterRemove = try daemon.removeAllowedApp(
+            bundleID: "dev.mycomputeruse.fixture",
+            policyPath: policyPath
+        )
+        #expect(!afterRemove.allowedBundleIDs.contains("dev.mycomputeruse.fixture"))
+        #expect(daemon.allowedBundleIDs() == ["com.apple.textedit"])
+
+        let listReq = RpcRequest(id: 2, method: "apps.list", sessionId: sid)
+        try FrameCodec.writeFrame(fd: fd, payload: JSONEncoder().encode(listReq))
+        let listResp = try JSONDecoder().decode(
+            RpcResponse.self,
+            from: try FrameCodec.readFrame(fd: fd, buffer: &buf)
+        )
+        #expect(!listResp.ok)
+        #expect(listResp.error?.code == "session_invalid")
+    }
+
     @Test("SecretScrubber redacts keys, tokens, JWTs, and PEM blocks")
     func secretScrubberRedacts() {
         let sample =

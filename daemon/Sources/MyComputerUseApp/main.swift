@@ -3,6 +3,7 @@ import Carbon.HIToolbox
 import CuaCore
 import Foundation
 import ServiceManagement
+import UniformTypeIdentifiers
 
 @MainActor
 @safe
@@ -185,6 +186,13 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
         }
         menu.addItem(.separator())
 
+        let allowedMenuItem = NSMenuItem(
+            title: "Allowed Apps (\(snap.allowedAppsCount))",
+            action: nil,
+            keyEquivalent: ""
+        )
+        allowedMenuItem.submenu = buildAllowedAppsMenu()
+        menu.addItem(allowedMenuItem)
         menu.addItem(actionItem("Edit policy.toml…", action: #selector(onOpenPolicy)))
         menu.addItem(actionItem("Reload Policy", action: #selector(onReloadPolicy)))
         if bundledCliURL() != nil {
@@ -223,6 +231,163 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
     private func bundledCliURL() -> URL? {
         let url = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/cua")
         return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
+    }
+
+    private func menuIcon(from image: NSImage?) -> NSImage? {
+        guard let copy = image?.copy() as? NSImage else { return nil }
+        copy.size = NSSize(width: 16, height: 16)
+        return copy
+    }
+
+    private func appDisplayInfo(for bundleID: String) -> (name: String, icon: NSImage?) {
+        if let running = NSWorkspace.shared.runningApplications.first(where: {
+            $0.bundleIdentifier?.lowercased() == bundleID
+        }) {
+            let name = running.localizedName ?? bundleID
+            return (name, menuIcon(from: running.icon))
+        }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            let name = FileManager.default.displayName(atPath: url.path)
+            let icon = NSWorkspace.shared.icon(forFile: url.path)
+            return (name, menuIcon(from: icon))
+        }
+        return (bundleID, nil)
+    }
+
+    private func buildAllowedAppsMenu() -> NSMenu {
+        let submenu = NSMenu()
+        submenu.addItem(actionItem("Add App…", action: #selector(onAddApp)))
+
+        let allowed = runtime?.allowedBundleIDs() ?? []
+        if !allowed.isEmpty {
+            submenu.addItem(.separator())
+            submenu.addItem(disabledItem("Allowed (click to remove)"))
+            let entries = allowed.map { bid -> (bundleID: String, name: String, icon: NSImage?) in
+                let info = appDisplayInfo(for: bid)
+                return (bid, info.name, info.icon)
+            }.sorted {
+                $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
+            for entry in entries {
+                let item = actionItem(entry.name, action: #selector(onRemoveAllowedApp(_:)))
+                item.state = .on
+                item.image = entry.icon
+                item.toolTip = entry.bundleID
+                item.representedObject = entry.bundleID
+                submenu.addItem(item)
+            }
+        }
+
+        let allowedSet = Set(allowed)
+        var seenRunning: Set<String> = []
+        let runningApps = NSWorkspace.shared.runningApplications
+            .compactMap { app -> (bundleID: String, name: String, icon: NSImage?)? in
+                guard !app.isTerminated,
+                    app.activationPolicy == .regular,
+                    let bid = app.bundleIdentifier?.lowercased(),
+                    !bid.isEmpty,
+                    !allowedSet.contains(bid),
+                    seenRunning.insert(bid).inserted
+                else { return nil }
+                let execName = app.executableURL?.deletingPathExtension().lastPathComponent
+                guard
+                    !HardDenyList.isHardDenied(
+                        bundleID: bid,
+                        executableName: execName ?? app.localizedName,
+                        pid: app.processIdentifier
+                    )
+                else { return nil }
+                return (bid, app.localizedName ?? bid, menuIcon(from: app.icon))
+            }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+
+        if !runningApps.isEmpty {
+            submenu.addItem(.separator())
+            submenu.addItem(disabledItem("Running Apps (click to allow)"))
+            for entry in runningApps {
+                let item = actionItem(entry.name, action: #selector(onAllowRunningApp(_:)))
+                item.image = entry.icon
+                item.toolTip = entry.bundleID
+                item.representedObject = entry.bundleID
+                submenu.addItem(item)
+            }
+        }
+
+        return submenu
+    }
+
+    @objc private func onAddApp() {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.title = "Select Applications to Allow"
+        panel.message = "Choose one or more apps that AI agents may automate via MyComputerUse."
+        panel.prompt = "Allow"
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.treatsFilePackagesAsDirectories = false
+
+        guard panel.runModal() == .OK else { return }
+
+        var failures: [String] = []
+        for url in panel.urls {
+            let displayName = FileManager.default.displayName(atPath: url.path)
+            guard let bundle = Bundle(url: url),
+                let bundleID = bundle.bundleIdentifier,
+                !bundleID.isEmpty
+            else {
+                failures.append("\(displayName): missing bundle identifier")
+                continue
+            }
+            let execName =
+                bundle.executableURL?.deletingPathExtension().lastPathComponent ?? displayName
+            do {
+                _ = try runtime?.addAllowedApp(
+                    bundleID: bundleID,
+                    executableName: execName,
+                    policyPath: policyPath
+                )
+            } catch let err as SecurityError {
+                failures.append("\(displayName): \(err.message)")
+            } catch {
+                failures.append("\(displayName): \(error)")
+            }
+        }
+        refreshStatusIcon()
+        if !failures.isEmpty {
+            showAlert(
+                title: "Some Apps Could Not Be Added",
+                message: failures.joined(separator: "\n")
+            )
+        }
+    }
+
+    @objc private func onAllowRunningApp(_ sender: NSMenuItem) {
+        guard let bundleID = sender.representedObject as? String else { return }
+        do {
+            _ = try runtime?.addAllowedApp(
+                bundleID: bundleID,
+                executableName: sender.title,
+                policyPath: policyPath
+            )
+            refreshStatusIcon()
+        } catch let err as SecurityError {
+            showAlert(title: "App Blocked", message: err.message)
+        } catch {
+            showAlert(title: "Failed to Allow App", message: "\(error)")
+        }
+    }
+
+    @objc private func onRemoveAllowedApp(_ sender: NSMenuItem) {
+        guard let bundleID = sender.representedObject as? String else { return }
+        do {
+            _ = try runtime?.removeAllowedApp(bundleID: bundleID, policyPath: policyPath)
+            refreshStatusIcon()
+        } catch {
+            showAlert(title: "Failed to Remove App", message: "\(error)")
+        }
     }
 
     @objc private func onOpenAccessibility() {

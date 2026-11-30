@@ -109,6 +109,86 @@ public struct DaemonPolicy: Equatable, Sendable {
         return true
     }
 
+    public func renderTOML() -> String {
+        let lines: [String] = [
+            "# MyComputerUse policy (owner-only 0600; default-deny).",
+            "# Manage via MyComputerUse menu bar (\"Allowed Apps\") or edit manually + \"Reload Policy\".",
+            "allowed_bundle_ids = \(Self.formatStringArray(allowedBundleIDs))",
+            "allowed_team_ids = \(Self.formatStringArray(allowedTeamIDs))",
+            "pinned_client_cdhashes = \(Self.formatStringArray(pinnedClientCDHashes))",
+            "allow_coordinate_clicks = \(allowCoordinateClicks ? "true" : "false")",
+            "max_session_ttl_seconds = \(maxSessionTTLSeconds)",
+            "max_actions_per_session = \(maxActionsPerSession)",
+            "max_actions_per_minute = \(maxActionsPerMinute)",
+            "ax_timeout_seconds = \(axTimeoutSeconds)",
+            "max_screenshot_dimension = \(maxScreenshotDimension)",
+            "jpeg_quality = \(jpegQuality)",
+            "redact_secrets = \(redactSecrets ? "true" : "false")",
+        ]
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    public static func saveVerified(_ policy: DaemonPolicy, to path: String) throws {
+        let check = unsafe cua_verify_policy_file_mode(path, getuid())
+        if check != 0 && check != ENOENT {
+            throw SecurityError.policyFileInsecure(path: path, errnoValue: check)
+        }
+        let targetURL = URL(fileURLWithPath: path)
+        let parent = targetURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(
+            at: parent,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        let tmpPath = parent.appendingPathComponent(".policy.tmp.\(UUID().uuidString)").path
+        let fd = unsafe open(tmpPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        if fd < 0 {
+            throw SecurityError.policyFileInsecure(path: tmpPath, errnoValue: errno)
+        }
+
+        let bytes = Array(policy.renderTOML().utf8)
+        let writeErr: Int32 = unsafe bytes.withUnsafeBytes { raw -> Int32 in
+            guard let base = raw.baseAddress else { return EIO }
+            return unsafe cua_write_all(fd, base, raw.count)
+        }
+        if writeErr != 0 {
+            close(fd)
+            _ = unsafe unlink(tmpPath)
+            throw SecurityError.policyFileInsecure(path: tmpPath, errnoValue: writeErr)
+        }
+        if fchmod(fd, 0o600) != 0 || fsync(fd) != 0 {
+            let err = errno
+            close(fd)
+            _ = unsafe unlink(tmpPath)
+            throw SecurityError.policyFileInsecure(path: tmpPath, errnoValue: err)
+        }
+        close(fd)
+
+        if unsafe rename(tmpPath, path) != 0 {
+            let err = errno
+            _ = unsafe unlink(tmpPath)
+            throw SecurityError.policyFileInsecure(path: path, errnoValue: err)
+        }
+        let verifyAfter = unsafe cua_verify_policy_file_mode(path, getuid())
+        guard verifyAfter == 0 else {
+            throw SecurityError.policyFileInsecure(path: path, errnoValue: verifyAfter)
+        }
+    }
+
+    private static func formatStringArray(_ values: Set<String>) -> String {
+        let items = values.sorted().compactMap { raw -> String? in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                !trimmed.contains("\""),
+                !trimmed.contains(","),
+                !trimmed.contains("\n"),
+                !trimmed.contains("\r")
+            else { return nil }
+            return "\"\(trimmed)\""
+        }
+        return "[\(items.joined(separator: ", "))]"
+    }
+
     public static func loadVerified(from path: String) throws -> DaemonPolicy {
         guard FileManager.default.fileExists(atPath: path) else {
             return .strictDefault

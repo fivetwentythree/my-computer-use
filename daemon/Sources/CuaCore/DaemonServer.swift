@@ -156,6 +156,12 @@ public final class DaemonRuntime: @unchecked Sendable {
         )
     }
 
+    public func allowedBundleIDs() -> [String] {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return activePolicy.allowedBundleIDs.sorted()
+    }
+
     // Human-only reload invoked exclusively from the Menu Bar UI (never exposed over RPC).
     @discardableResult
     public func reloadPolicy(from path: String) throws -> DaemonPolicy {
@@ -177,6 +183,40 @@ public final class DaemonRuntime: @unchecked Sendable {
             "allowed_apps_count": .int(Int64(fresh.allowedBundleIDs.count)),
         ])
         return fresh
+    }
+
+    // Human-only allowlist mutations invoked exclusively from the Menu Bar UI (never exposed over RPC).
+    @discardableResult
+    public func addAllowedApp(
+        bundleID: String,
+        executableName: String? = nil,
+        policyPath: String
+    ) throws -> DaemonPolicy {
+        let norm = bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !norm.isEmpty,
+            !norm.contains("\""),
+            !norm.contains(","),
+            !norm.contains("\n"),
+            !norm.contains("\r")
+        else {
+            throw SecurityError.targetVerificationFailed("invalid bundle identifier")
+        }
+        if HardDenyList.isHardDenied(bundleID: norm, executableName: executableName) {
+            throw SecurityError.appHardDenied(norm)
+        }
+        var updated = try DaemonPolicy.loadVerified(from: policyPath)
+        updated.allowedBundleIDs.insert(norm)
+        try DaemonPolicy.saveVerified(updated, to: policyPath)
+        return try reloadPolicy(from: policyPath)
+    }
+
+    @discardableResult
+    public func removeAllowedApp(bundleID: String, policyPath: String) throws -> DaemonPolicy {
+        let norm = bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var updated = try DaemonPolicy.loadVerified(from: policyPath)
+        updated.allowedBundleIDs.remove(norm)
+        try DaemonPolicy.saveVerified(updated, to: policyPath)
+        return try reloadPolicy(from: policyPath)
     }
 
     private func currentPolicy() -> DaemonPolicy {

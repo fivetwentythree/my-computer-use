@@ -20,7 +20,7 @@ Designed for daily-driver macOS security and ultra-low overhead:
    - Click **Grant Accessibility Permission…** and enable `MyComputerUse`.
    - Click **Grant Screen Recording Permission…** and enable `MyComputerUse`.
    - Click **Install CLI (`~/.local/bin/cua`)**.
-   - Click **Edit `policy.toml`…**, add only the bundle IDs you trust, save, and click **Reload Policy**.
+   - Click **Allowed Apps → Add App…** (or pick any app under **Running Apps**) to allowlist apps with one click—no bundle IDs or manual TOML editing needed.
 4. Verify in Terminal:
    ```bash
    cua doctor

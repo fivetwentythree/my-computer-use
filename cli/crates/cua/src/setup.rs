@@ -81,7 +81,7 @@ pub fn run_init() -> Result<(), String> {
     println!("  1. Launch MyComputerUse.app (it appears as a shield icon in your menu bar).");
     println!("  2. Grant Accessibility & Screen Recording to MyComputerUse.app.");
     println!(
-        "  3. Add trusted bundle IDs to {} and click 'Reload Policy' in the menu bar.",
+        "  3. Click 'Allowed Apps -> Add App…' in the menu bar (or edit {}).",
         policy_path.display()
     );
     println!("  4. Verify with: cua doctor");
@@ -137,7 +137,7 @@ pub fn run_doctor(socket: &Path, open_settings: bool) -> Result<(), String> {
         println!("[ OK ] Allowlist loaded ({allowed} bundle ID(s) allowed)");
     } else {
         println!(
-            "[WARN] Allowlist is empty (default-deny). Edit {} and click 'Reload Policy'.",
+            "[WARN] Allowlist is empty (default-deny). Click 'Allowed Apps -> Add App…' in the menu bar (or edit {}).",
             policy_path.display()
         );
     }

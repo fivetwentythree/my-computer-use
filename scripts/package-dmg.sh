@@ -41,8 +41,8 @@ MyComputerUse — Hardened macOS Computer-Use Daemon & CLI
    - Grant Accessibility Permission…
    - Grant Screen Recording Permission…
    - Click "Install CLI (~/.local/bin/cua)"
-   - Click "Edit policy.toml…" and add only the bundle IDs you trust
-     (e.g. allowed_bundle_ids = ["com.apple.TextEdit"]), then click "Reload Policy".
+   - Click "Allowed Apps -> Add App…" (or pick an open app under "Running Apps")
+     to allowlist the apps you want AI agents to automate.
 4. Verify in Terminal:
    cua doctor
 5. Connect any MCP client (Claude Code, Codex, Cursor, etc.):
