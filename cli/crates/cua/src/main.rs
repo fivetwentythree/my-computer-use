@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod connect;
 mod mcp;
 mod setup;
 
@@ -40,6 +41,19 @@ enum Command {
         /// Open System Settings panes for any missing TCC permissions.
         #[arg(long)]
         open_settings: bool,
+    },
+    /// Auto-detect and connect installed AI harnesses (T3 Code, Codex, Claude, Antigravity, Cursor, `OpenCode`).
+    Connect {
+        /// Specific harness ID (e.g. codex, t3-antigravity, claude-code, cursor, opencode, or all).
+        target: Option<String>,
+        /// List detected AI harnesses and connection status without making changes.
+        #[arg(long)]
+        list: bool,
+    },
+    /// Remove `MyComputerUse` from an AI harness config (or 'all').
+    Disconnect {
+        /// Harness ID to disconnect (or 'all').
+        target: String,
     },
     /// Print ready-to-paste MCP client configuration snippets.
     McpConfig {
@@ -296,6 +310,15 @@ fn run(cli: &Cli) -> Result<(), String> {
     match cli.command {
         Command::Init => return setup::run_init(),
         Command::Doctor { open_settings } => return setup::run_doctor(&socket, open_settings),
+        Command::Connect { ref target, list } => {
+            let home = setup::home_dir();
+            let cmd = setup::preferred_cua_command();
+            return connect::run_connect(&home, &cmd, target.as_deref(), list);
+        }
+        Command::Disconnect { ref target } => {
+            let home = setup::home_dir();
+            return connect::run_disconnect(&home, target);
+        }
         Command::McpConfig { target } => {
             setup::run_mcp_config(target);
             return Ok(());

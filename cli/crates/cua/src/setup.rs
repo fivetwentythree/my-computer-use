@@ -28,10 +28,12 @@ pub enum McpTarget {
     Claude,
     Codex,
     Cursor,
+    Antigravity,
+    Opencode,
     Generic,
 }
 
-fn home_dir() -> PathBuf {
+pub fn home_dir() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from)
 }
 
@@ -200,7 +202,7 @@ fn print_permission(name: &str, granted: bool, pane: &str, open_settings: bool, 
     }
 }
 
-fn preferred_cua_command() -> String {
+pub fn preferred_cua_command() -> String {
     let installed = home_dir().join(".local/bin/cua");
     if installed.exists() {
         return installed.display().to_string();
@@ -216,19 +218,34 @@ pub fn run_mcp_config(target: McpTarget) {
     let cmd = preferred_cua_command();
     match target {
         McpTarget::Codex => {
-            println!("# Add to ~/.codex/config.toml");
+            println!("# Add to ~/.codex/config.toml (or run: cua connect codex)");
             println!("[mcp_servers.my-computer-use]");
             println!("command = \"{cmd}\"");
             println!("args = [\"mcp\"]");
         }
         McpTarget::Claude => {
-            println!("# Add via Claude Code CLI:");
+            println!("# Auto-connect: cua connect claude-code");
+            println!("# Or via Claude Code CLI:");
             println!("claude mcp add my-computer-use -- \"{cmd}\" mcp");
             println!();
-            println!("# Or add to claude_desktop_config.json / .mcp.json:");
+            println!("# Or add to ~/.claude.json / claude_desktop_config.json:");
             print_json_mcp_snippet(&cmd);
         }
-        McpTarget::Cursor | McpTarget::Generic => {
+        McpTarget::Opencode => {
+            let obj = serde_json::json!({
+                "mcp": {
+                    "my-computer-use": {
+                        "type": "local",
+                        "command": [cmd, "mcp"]
+                    }
+                }
+            });
+            println!("# Add to ~/.config/opencode/opencode.json (or run: cua connect opencode)");
+            if let Ok(text) = serde_json::to_string_pretty(&obj) {
+                println!("{text}");
+            }
+        }
+        McpTarget::Cursor | McpTarget::Antigravity | McpTarget::Generic => {
             print_json_mcp_snippet(&cmd);
         }
     }

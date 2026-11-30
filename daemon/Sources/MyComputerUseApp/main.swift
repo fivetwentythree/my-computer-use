@@ -153,15 +153,21 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
         refreshStatusIcon()
         guard let snap = runtime?.statusSnapshot() else { return }
 
+        let harnesses = HarnessConnector.discover()
+        let connectedCount = harnesses.filter(\.connected).count
+
         let stateLabel: String
         if snap.killed {
             stateLabel = "MyComputerUse — Kill Switch Engaged"
         } else if !snap.tccAccessibility || !snap.tccScreenRecording {
-            stateLabel = "MyComputerUse — Permissions Needed"
+            stateLabel = "MyComputerUse — Step 1: Grant Permissions"
         } else if snap.allowedAppsCount == 0 {
-            stateLabel = "MyComputerUse — Ready (0 Apps Allowed)"
+            stateLabel = "MyComputerUse — Step 2: Allow an App"
+        } else if connectedCount == 0 {
+            stateLabel = "MyComputerUse — Step 3: Connect an AI Agent"
         } else {
-            stateLabel = "MyComputerUse — Ready (\(snap.allowedAppsCount) Allowed)"
+            stateLabel =
+                "MyComputerUse — Ready (\(snap.allowedAppsCount) Allowed • \(connectedCount) Connected)"
         }
         menu.addItem(disabledItem(stateLabel))
         menu.addItem(
@@ -193,11 +199,26 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
         )
         allowedMenuItem.submenu = buildAllowedAppsMenu()
         menu.addItem(allowedMenuItem)
+
+        let connectTitle =
+            connectedCount > 0
+            ? "Connect AI Agent (\(connectedCount) Connected)"
+            : "Connect AI Agent…"
+        let connectMenuItem = NSMenuItem(title: connectTitle, action: nil, keyEquivalent: "")
+        connectMenuItem.submenu = buildConnectHarnessMenu(harnesses: harnesses)
+        menu.addItem(connectMenuItem)
+        menu.addItem(.separator())
+
         menu.addItem(actionItem("Edit policy.toml…", action: #selector(onOpenPolicy)))
         menu.addItem(actionItem("Reload Policy", action: #selector(onReloadPolicy)))
         if bundledCliURL() != nil {
-            menu.addItem(
-                actionItem("Install CLI (~/.local/bin/cua)", action: #selector(onInstallCli)))
+            let cliLink = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent(".local/bin/cua").path
+            let cliTitle =
+                FileManager.default.isExecutableFile(atPath: cliLink)
+                ? "Reinstall CLI (~/.local/bin/cua)"
+                : "Install CLI (~/.local/bin/cua)"
+            menu.addItem(actionItem(cliTitle, action: #selector(onInstallCli)))
         }
         menu.addItem(.separator())
 
@@ -231,6 +252,136 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
     private func bundledCliURL() -> URL? {
         let url = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/cua")
         return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
+    }
+
+    private func ensureCuaCommandPath() -> String {
+        let fm = FileManager.default
+        let binDir = fm.homeDirectoryForCurrentUser.appendingPathComponent(
+            ".local/bin", isDirectory: true)
+        let cliLink = binDir.appendingPathComponent("cua")
+        if fm.isExecutableFile(atPath: cliLink.path) {
+            return cliLink.path
+        }
+        if let bundled = bundledCliURL() {
+            do {
+                try fm.createDirectory(at: binDir, withIntermediateDirectories: true)
+                if fm.fileExists(atPath: cliLink.path) {
+                    try fm.removeItem(at: cliLink)
+                }
+                try fm.createSymbolicLink(at: cliLink, withDestinationURL: bundled)
+                return cliLink.path
+            } catch {
+                return bundled.path
+            }
+        }
+        return "/Applications/MyComputerUse.app/Contents/Helpers/cua"
+    }
+
+    private func buildConnectHarnessMenu(harnesses: [HarnessTarget]) -> NSMenu {
+        let submenu = NSMenu()
+        let detected = harnesses.filter(\.detected)
+        let pending = detected.filter { !$0.connected }
+
+        if !pending.isEmpty {
+            submenu.addItem(
+                actionItem(
+                    "Connect All Detected (\(pending.count))",
+                    action: #selector(onConnectAllHarnesses)
+                ))
+            submenu.addItem(.separator())
+        }
+
+        if detected.isEmpty {
+            submenu.addItem(disabledItem("No installed AI harnesses detected"))
+        } else {
+            submenu.addItem(disabledItem("Detected AI Harnesses (click to toggle)"))
+            for target in detected {
+                let item = actionItem(target.name, action: #selector(onToggleHarness(_:)))
+                item.state = target.connected ? .on : .off
+                item.toolTip = target.configPath
+                item.representedObject = target.id
+                submenu.addItem(item)
+            }
+        }
+
+        submenu.addItem(.separator())
+        submenu.addItem(
+            actionItem("Copy Generic MCP Config", action: #selector(onCopyGenericMcp)))
+        return submenu
+    }
+
+    @objc private func onConnectAllHarnesses() {
+        let cuaCmd = ensureCuaCommandPath()
+        let targets = HarnessConnector.discover().filter { $0.detected && !$0.connected }
+        guard !targets.isEmpty else { return }
+
+        var connectedNames: [String] = []
+        var failures: [String] = []
+        for target in targets {
+            do {
+                try HarnessConnector.connect(target: target, cuaCommand: cuaCmd)
+                connectedNames.append(target.name)
+            } catch let err as HarnessError {
+                failures.append("\(target.name): \(err.message)")
+            } catch {
+                failures.append("\(target.name): \(error)")
+            }
+        }
+        refreshStatusIcon()
+
+        if failures.isEmpty {
+            showAlert(
+                title: "Connected to \(connectedNames.count) AI Harness(es)",
+                message:
+                    "Configured:\n• \(connectedNames.joined(separator: "\n• "))\n\nStart a new thread or restart your AI client to use MyComputerUse."
+            )
+        } else {
+            let summary =
+                connectedNames.isEmpty
+                ? ""
+                : "Connected: \(connectedNames.joined(separator: ", "))\n\n"
+            showAlert(
+                title: "Some Connections Failed",
+                message: summary + failures.joined(separator: "\n")
+            )
+        }
+    }
+
+    @objc private func onToggleHarness(_ sender: NSMenuItem) {
+        guard let targetID = sender.representedObject as? String,
+            let target = HarnessConnector.discover().first(where: { $0.id == targetID })
+        else { return }
+
+        do {
+            if target.connected {
+                try HarnessConnector.disconnect(target: target)
+                refreshStatusIcon()
+            } else {
+                let cuaCmd = ensureCuaCommandPath()
+                try HarnessConnector.connect(target: target, cuaCommand: cuaCmd)
+                refreshStatusIcon()
+                showAlert(
+                    title: "Connected to \(target.name)",
+                    message:
+                        "Updated \(target.configPath).\n\nStart a new thread or restart \(target.name) to load the MyComputerUse MCP tools."
+                )
+            }
+        } catch let err as HarnessError {
+            showAlert(title: "Connection Failed", message: err.message)
+        } catch {
+            showAlert(title: "Connection Failed", message: "\(error)")
+        }
+    }
+
+    @objc private func onCopyGenericMcp() {
+        let cuaCmd = ensureCuaCommandPath()
+        let snippet = HarnessConnector.genericMCPSnippet(cuaCommand: cuaCmd)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(snippet, forType: .string)
+        showAlert(
+            title: "Copied MCP Config",
+            message: "Paste into any MCP-compatible client's config file:\n\n\(snippet)"
+        )
     }
 
     private func menuIcon(from image: NSImage?) -> NSImage? {

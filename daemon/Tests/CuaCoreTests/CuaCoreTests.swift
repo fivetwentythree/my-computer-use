@@ -228,6 +228,123 @@ struct SecurityTests {
         #expect(listResp.error?.code == "session_invalid")
     }
 
+    @Test("HarnessConnector discovers, connects, and disconnects harnesses safely")
+    func harnessConnectorRoundTripAndSafety() throws {
+        let fakeHome = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mcu-harness-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: fakeHome, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: fakeHome) }
+
+        let fm = FileManager.default
+        let cuaBin = "/Users/example/.local/bin/cua"
+
+        // Set up Codex config.toml with comments + another server (mode 0600).
+        let codexDir = fakeHome.appendingPathComponent(".codex", isDirectory: true)
+        try fm.createDirectory(at: codexDir, withIntermediateDirectories: true)
+        let codexFile = codexDir.appendingPathComponent("config.toml")
+        let originalToml = """
+            # User comment
+            model = "gpt-5"
+
+            [mcp_servers.other]
+            command = "/usr/bin/true"
+            args = []
+            """
+        try originalToml.write(to: codexFile, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: codexFile.path)
+
+        // Set up T3 Code Antigravity profile with an empty 0-byte mcp_config.json.
+        let t3CfgDir = fakeHome.appendingPathComponent(
+            ".t3/userdata/providers/antigravity/abc123/config", isDirectory: true)
+        try fm.createDirectory(at: t3CfgDir, withIntermediateDirectories: true)
+        let t3McpFile = t3CfgDir.appendingPathComponent("mcp_config.json")
+        fm.createFile(atPath: t3McpFile.path, contents: Data())
+
+        // Set up Claude Code ~/.claude.json with existing unrelated keys.
+        let claudeFile = fakeHome.appendingPathComponent(".claude.json")
+        try #"{"theme":"dark","mcpServers":{"existing":{"command":"foo"}}}"#.write(
+            to: claudeFile, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: claudeFile.path)
+
+        // Set up OpenCode dir.
+        let ocDir = fakeHome.appendingPathComponent(".config/opencode", isDirectory: true)
+        try fm.createDirectory(at: ocDir, withIntermediateDirectories: true)
+
+        let discovered = HarnessConnector.discover(homeDirectory: fakeHome)
+        let detectedIDs = Set(discovered.filter(\.detected).map(\.id))
+        #expect(detectedIDs.contains("codex"))
+        #expect(detectedIDs.contains("t3-antigravity"))
+        #expect(detectedIDs.contains("claude-code"))
+        #expect(detectedIDs.contains("opencode"))
+        #expect(!detectedIDs.contains("cursor"))
+
+        // Connect all detected harnesses.
+        for target in discovered where target.detected {
+            try HarnessConnector.connect(target: target, cuaCommand: cuaBin)
+        }
+        let afterConnect = HarnessConnector.discover(homeDirectory: fakeHome)
+        for target in afterConnect where target.detected {
+            #expect(target.connected)
+        }
+
+        // Verify Codex preserved comments, other server, and 0600 mode.
+        let codexText = try String(contentsOf: codexFile, encoding: .utf8)
+        #expect(codexText.contains("# User comment"))
+        #expect(codexText.contains("[mcp_servers.other]"))
+        #expect(codexText.contains("[mcp_servers.my-computer-use]"))
+        #expect(codexText.contains("command = \"\(cuaBin)\""))
+        let codexAttrs = try fm.attributesOfItem(atPath: codexFile.path)
+        #expect((codexAttrs[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+
+        // Verify Claude JSON preserved unrelated keys + existing MCP server.
+        let claudeObj = try #require(
+            try JSONSerialization.jsonObject(with: Data(contentsOf: claudeFile)) as? [String: Any]
+        )
+        #expect(claudeObj["theme"] as? String == "dark")
+        let claudeServers = try #require(claudeObj["mcpServers"] as? [String: Any])
+        #expect(claudeServers["existing"] != nil)
+        #expect(claudeServers["my-computer-use"] != nil)
+
+        // Verify OpenCode uses `mcp` + `type: local` + array command.
+        let ocFile = ocDir.appendingPathComponent("opencode.json")
+        let ocObj = try #require(
+            try JSONSerialization.jsonObject(with: Data(contentsOf: ocFile)) as? [String: Any]
+        )
+        let ocServers = try #require(ocObj["mcp"] as? [String: Any])
+        let ocEntry = try #require(ocServers["my-computer-use"] as? [String: Any])
+        #expect(ocEntry["type"] as? String == "local")
+        #expect(ocEntry["command"] as? [String] == [cuaBin, "mcp"])
+
+        // Disconnect all and verify clean removal + preservation of existing entries.
+        for target in afterConnect where target.connected {
+            try HarnessConnector.disconnect(target: target)
+        }
+        let afterDisconnect = HarnessConnector.discover(homeDirectory: fakeHome)
+        for target in afterDisconnect where target.detected {
+            #expect(!target.connected)
+        }
+        let codexCleaned = try String(contentsOf: codexFile, encoding: .utf8)
+        #expect(codexCleaned.contains("# User comment"))
+        #expect(codexCleaned.contains("[mcp_servers.other]"))
+        #expect(!codexCleaned.contains("my-computer-use"))
+
+        // Malformed JSON must fail closed and remain untouched.
+        let brokenPath = fakeHome.appendingPathComponent("broken.json")
+        try "{not valid json".write(to: brokenPath, atomically: true, encoding: .utf8)
+        let brokenTarget = HarnessTarget(
+            id: "broken",
+            name: "Broken",
+            configPath: brokenPath.path,
+            format: .mcpServersJSON,
+            detected: true,
+            connected: false
+        )
+        #expect(throws: HarnessError.invalidJSON(path: brokenPath.path)) {
+            try HarnessConnector.connect(target: brokenTarget, cuaCommand: cuaBin)
+        }
+        #expect(try String(contentsOf: brokenPath, encoding: .utf8) == "{not valid json")
+    }
+
     @Test("SecretScrubber redacts keys, tokens, JWTs, and PEM blocks")
     func secretScrubberRedacts() {
         let sample =

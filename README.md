@@ -4,8 +4,8 @@ I wanted AI agents to actually use apps on my daily-driver Mac without handing t
 
 It is two small native pieces:
 
-- **`MyComputerUse.app`** (Swift 6.2, ~740 KB): a quiet menu bar app that is the *only* thing holding your Accessibility and Screen Recording permissions.
-- **`cua`** (Rust, ~2.4 MB): a fast CLI and MCP stdio server that connects Claude Code, Codex, Cursor, or your own scripts to the daemon.
+- **`MyComputerUse.app`** (Swift 6.2, ~850 KB): a quiet menu bar app that is the *only* thing holding your Accessibility and Screen Recording permissions.
+- **`cua`** (Rust, ~2.5 MB): a fast CLI and MCP stdio server that connects T3 Code, Claude Code, Codex, Antigravity, Cursor, OpenCode, or your own scripts to the daemon.
 
 ## Why I trust it on my own Mac
 
@@ -15,45 +15,65 @@ It is two small native pieces:
 - **Instant kill switch.** Press `Ctrl+Option+Cmd+Esc` at any time (or lock your screen) to revoke every active session immediately. Automation also pauses automatically whenever macOS Secure Event Input is active, and password fields are never read or exposed in screenshots.
 - **Tiny footprint.** Batched Accessibility reads, GPU-downscaled screenshots, flat memory usage, and zero network ports open.
 
-## Get started
+## Setup
 
-### Install
+### 1. Install
 
-Open the `.dmg` and drag **MyComputerUse.app** into **Applications**, or build and install straight from source (needs macOS 14+, Swift 6.2+, Rust, and a signing cert in your Keychain):
+- **From a `.dmg`:** Open `MyComputerUse-0.1.0-arm64.dmg` and drag **MyComputerUse.app** into **Applications**.
+- **From source:** Requires macOS 14+, Swift 6.2+, Rust 1.85+, and an Apple Development / Developer ID signing certificate in your Keychain:
 
 ```bash
+git clone https://github.com/fivetwentythree/my-computer-use.git
+cd my-computer-use
 make install
+open /Applications/MyComputerUse.app
 ```
 
-### Set up
+### 2. Guided 3-step onboarding (Menu Bar)
 
-1. Open **MyComputerUse.app** and click the shield icon in your menu bar.
-2. Grant **Accessibility** and **Screen Recording** when prompted.
-3. Click **Install CLI (`~/.local/bin/cua`)**.
-4. Pick the apps you want agents to use under **Allowed Apps**.
-5. Check everything is green:
+Click the **shield icon** in your macOS menu bar and follow the 3 steps at the top of the menu—no Terminal or manual JSON/TOML editing required:
+
+1. **Grant permissions:** Click **Grant Accessibility Permission…** and **Grant Screen Recording Permission…** and toggle `MyComputerUse` on in System Settings.
+2. **Allow the apps you trust:** Open **Allowed Apps → Add App…** (or click any open app under **Running Apps**). Click a checked app anytime to remove it and immediately revoke its active sessions.
+3. **Connect your AI client:** Open **Connect AI Agent… → Connect All Detected** (or toggle individual clients). This automatically links `~/.local/bin/cua` and safely patches your client configs while preserving existing settings and `0600` permissions.
+4. **Start a new thread** (or restart your AI client) so it loads the `my-computer-use` MCP tools, then try asking your agent:
+   > *"Check `daemon_status` from my-computer-use and list my allowed apps."*
+
+### Supported AI clients (auto-detected)
+
+| Client | Config updated automatically |
+| --- | --- |
+| **Codex** *(T3 Code & CLI)* | `~/.codex/config.toml` |
+| **Antigravity** *(T3 Code)* | `~/.t3/userdata/providers/antigravity/*/config/mcp_config.json` |
+| **Antigravity** *(Standalone)* | `~/.gemini/config/mcp_config.json` |
+| **Claude Code** *(T3 Code & CLI)* | `~/.claude.json` |
+| **Claude Desktop** | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| **Cursor** | `~/.cursor/mcp.json` |
+| **OpenCode** *(T3 Code & CLI)* | `~/.config/opencode/opencode.json` |
+| **Any other MCP client** | Menu bar **Copy Generic MCP Config** (or `cua mcp-config generic`) |
+
+### Terminal setup & usage (optional)
+
+Make sure `~/.local/bin` is on your `PATH`, then you can manage connections, verify health, or drive apps directly from the CLI:
 
 ```bash
-cua doctor
+cua doctor             # verify daemon, peer attestation, TCC permissions, and policy
+cua connect --list     # see detected AI clients and connection status
+cua connect            # connect all detected AI clients
+cua disconnect codex   # cleanly remove my-computer-use from a client config
 ```
 
-### Connect your agent
-
-```bash
-cua mcp-config claude
-cua mcp-config codex
-cua mcp-config cursor
-```
-
-Or drive it straight from the terminal:
+Drive an allowlisted app directly from scripts or Terminal:
 
 ```bash
 SESSION=$(cua session start --allow com.apple.TextEdit | jq -r .result.session_id)
 cua --session "$SESSION" snapshot com.apple.TextEdit
 cua --session "$SESSION" click com.apple.TextEdit 0
 cua --session "$SESSION" set-value com.apple.TextEdit 2 "Hello"
-cua kill
+cua kill               # emergency kill switch (or press Ctrl+Option+Cmd+Esc)
 ```
+
+> **Tip:** To tune rate limits, session TTL, or screenshot dimensions, click **Edit `policy.toml`…** in the menu bar (`~/.config/my-cua/policy.toml`, mode `0600`) and then **Reload Policy**. If you trigger the kill switch (`Ctrl+Option+Cmd+Esc` or screen lock), click **Resume Automation** in the menu bar when you're ready to continue.
 
 ## Development
 

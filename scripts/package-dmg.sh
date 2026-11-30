@@ -37,18 +37,17 @@ MyComputerUse — Hardened macOS Computer-Use Daemon & CLI
 
 1. Drag MyComputerUse.app into Applications.
 2. Open MyComputerUse.app (a shield icon appears in your menu bar).
-3. Click the shield icon:
-   - Grant Accessibility Permission…
-   - Grant Screen Recording Permission…
-   - Click "Install CLI (~/.local/bin/cua)"
-   - Click "Allowed Apps -> Add App…" (or pick an open app under "Running Apps")
-     to allowlist the apps you want AI agents to automate.
-4. Verify in Terminal:
+3. Click the shield icon and follow the 3-step menu checklist:
+   - Step 1: Grant Accessibility Permission… & Grant Screen Recording Permission…
+   - Step 2: Click "Allowed Apps -> Add App…" (or pick an open app under "Running Apps").
+   - Step 3: Click "Connect AI Agent… -> Connect All Detected" (auto-connects
+     T3 Code, Codex, Antigravity, Claude Code, Claude Desktop, Cursor, OpenCode
+     and installs ~/.local/bin/cua automatically).
+4. Start a new thread or restart your AI client!
+
+Optional Terminal commands:
    cua doctor
-5. Connect any MCP client (Claude Code, Codex, Cursor, etc.):
-   cua mcp-config claude
-   cua mcp-config codex
-   cua mcp-config cursor
+   cua connect --list
 
 Emergency hardware kill switch at any time: Ctrl + Option + Cmd + Esc
 TXT
