@@ -250,8 +250,21 @@ impl CuaMcpServer {
     }
 
     #[tool(
+        name = "focus_app",
+        description = "Activate and raise an allowlisted running macOS app and its window (unminimizing if needed).",
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+    )]
+    async fn focus_app(
+        &self,
+        Parameters(args): Parameters<AppArg>,
+    ) -> Result<CallToolResult, McpError> {
+        let sid = self.resolve_session(args.session_id);
+        self.rpc("app.focus", sid.as_deref(), Some(to_map(json!({ "app": args.app }))))
+    }
+
+    #[tool(
         name = "list_windows",
-        description = "List on-screen windows owned by an allowlisted macOS app.",
+        description = "List windows owned by an allowlisted macOS app (on-screen first, plus off-Space windows).",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
     async fn list_windows(
@@ -351,7 +364,7 @@ impl CuaMcpServer {
 
     #[tool(
         name = "press_key",
-        description = "Press a single navigation or edit key in an allowlisted app (modifier chords blocked).",
+        description = "Press a navigation key or allowlisted in-app editing shortcut (e.g. return, tab, shift+tab, cmd+a, cmd+z, cmd+shift+z, cmd+f). OS, destructive, and clipboard chords are blocked.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false)
     )]
     async fn press_key(

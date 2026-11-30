@@ -626,7 +626,7 @@ public final class DaemonRuntime: @unchecked Sendable {
     }
 
     private func handleAutomation(request: RpcRequest, peer: PeerIdentity) -> RpcResponse {
-        let isMutation = request.method.hasPrefix("input.")
+        let isMutation = request.method.hasPrefix("input.") || request.method == "app.focus"
         let params = request.params ?? [:]
         do {
             let session = try validateSession(
@@ -652,6 +652,36 @@ public final class DaemonRuntime: @unchecked Sendable {
                         ])
                     }
                 return .success(id: request.id, result: ["apps": .array(apps)])
+
+            case "app.focus":
+                let query = params["app"]?.stringValue ?? ""
+                let target = try TargetProcessVerifier.resolveAndVerify(
+                    query: query,
+                    policy: currentPolicy(),
+                    sessionAllowedApps: session.allowedApps
+                )
+                let outcome = try AXEngine.focusApp(
+                    target: target,
+                    validateGuard: { try self.assertLiveGuards(sessionID: session.id) }
+                )
+                audit.record([
+                    "event": .string("focus_app"),
+                    "session_id": .string(session.id),
+                    "peer_pid": .int(Int64(peer.pid)),
+                    "bundle_id": .string(target.bundleID),
+                    "activated": .bool(outcome.activated),
+                    "raised_window": .bool(outcome.raisedWindow),
+                ])
+                return .success(
+                    id: request.id,
+                    result: [
+                        "app": .string(target.name),
+                        "bundle_id": .string(target.bundleID),
+                        "pid": .int(Int64(target.pid)),
+                        "activated": .bool(outcome.activated),
+                        "raised_window": .bool(outcome.raisedWindow),
+                        "detail": .string(outcome.detail),
+                    ])
 
             case "windows.list":
                 let query = params["app"]?.stringValue ?? ""
@@ -691,6 +721,14 @@ public final class DaemonRuntime: @unchecked Sendable {
                     text: text,
                     validateGuard: { try self.assertLiveGuards(sessionID: session.id) }
                 )
+                audit.record([
+                    "event": .string("type_text"),
+                    "session_id": .string(session.id),
+                    "peer_pid": .int(Int64(peer.pid)),
+                    "bundle_id": .string(target.bundleID),
+                    "char_count": .int(Int64(text.count)),
+                    "delivery_status": .string(outcome.deliveryStatus),
+                ])
                 return .success(
                     id: request.id,
                     result: [
@@ -714,6 +752,15 @@ public final class DaemonRuntime: @unchecked Sendable {
                     key: key,
                     validateGuard: { try self.assertLiveGuards(sessionID: session.id) }
                 )
+                audit.record([
+                    "event": .string("press_key"),
+                    "session_id": .string(session.id),
+                    "peer_pid": .int(Int64(peer.pid)),
+                    "bundle_id": .string(target.bundleID),
+                    "key": .string(
+                        key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()),
+                    "delivery_status": .string(outcome.deliveryStatus),
+                ])
                 return .success(
                     id: request.id,
                     result: [
@@ -754,6 +801,16 @@ public final class DaemonRuntime: @unchecked Sendable {
                     pages: pages,
                     validateGuard: { try self.assertLiveGuards(sessionID: session.id) }
                 )
+                audit.record([
+                    "event": .string("scroll"),
+                    "session_id": .string(session.id),
+                    "peer_pid": .int(Int64(peer.pid)),
+                    "bundle_id": .string(target.bundleID),
+                    "element_index": .int(Int64(elementIndex)),
+                    "direction": .string(direction.lowercased()),
+                    "pages": .double(pages),
+                    "delivery_status": .string(outcome.deliveryStatus),
+                ])
                 return .success(
                     id: request.id,
                     result: [
@@ -846,6 +903,7 @@ public final class DaemonRuntime: @unchecked Sendable {
             "pid": .int(Int64(target.pid)),
             "window_id": .int(Int64(snapshot.windowId)),
             "window_title": .string(snapshot.windowTitle),
+            "window_on_screen": .bool(snapshot.windowOnScreen),
             "window_bounds": .array([
                 .double(snapshot.windowBounds.origin.x),
                 .double(snapshot.windowBounds.origin.y),

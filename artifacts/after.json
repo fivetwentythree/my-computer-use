@@ -11,27 +11,27 @@
     "unsignedPeerRejected": true
   },
   "authenticatedMcpPersistentMs": {
-    "maxMs": 6.575,
-    "minMs": 5.295,
-    "p50Ms": 5.44,
-    "p95Ms": 5.907,
+    "maxMs": 6.929,
+    "minMs": 5.365,
+    "p50Ms": 5.596,
+    "p95Ms": 6.071,
     "samples": 100
   },
   "authenticatedStatusCliColdMs": {
-    "maxMs": 11.083,
-    "minMs": 8.875,
-    "p50Ms": 9.883,
-    "p95Ms": 10.878,
+    "maxMs": 11.123,
+    "minMs": 8.921,
+    "p50Ms": 9.745,
+    "p95Ms": 10.987,
     "samples": 25
   },
   "binarySizesBytes": {
-    "cuaCli": 2508496,
-    "myComputerUseDaemon": 850576
+    "cuaCli": 2524944,
+    "myComputerUseDaemon": 884400
   },
-  "capturedAt": "2026-11-30T06:06:08Z",
+  "capturedAt": "2026-11-30T06:44:00Z",
   "daemonRssKb": {
-    "after125Rpcs": 52320,
-    "before125Rpcs": 52320,
+    "after125Rpcs": 53024,
+    "before125Rpcs": 53024,
     "deltaKb": 0
   }
 }

@@ -19,6 +19,7 @@
             "session.create",
             "session.revoke",
             "apps.list",
+            "app.focus",
             "windows.list",
             "snapshot.capture",
             "input.click",

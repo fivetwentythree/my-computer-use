@@ -71,7 +71,9 @@ enum Command {
     },
     /// List running apps inside the active session allowlist.
     Apps,
-    /// List on-screen windows for an allowlisted app.
+    /// Activate and raise an allowlisted running app without shell workarounds.
+    Focus { app: String },
+    /// List windows owned by an allowlisted app.
     Windows { app: String },
     /// Capture batched AX snapshot (and optional GPU-downscaled JPEG screenshot).
     Snapshot {
@@ -108,7 +110,7 @@ enum Command {
     },
     /// Type literal text into the focused non-secure element.
     TypeText { app: String, text: String },
-    /// Press a single non-chord navigation/edit key.
+    /// Press a navigation key or allowlisted in-app editing shortcut (e.g. `cmd+a`, `cmd+z`).
     PressKey { app: String, key: String },
     /// Scroll a fingerprinted element.
     Scroll {
@@ -193,6 +195,7 @@ fn build_request(cmd: &Command) -> Result<RpcCall, String> {
             SessionAction::Revoke => Ok(("session.revoke", None)),
         },
         Command::Apps => Ok(("apps.list", None)),
+        Command::Focus { app } => Ok(("app.focus", Some(map_from(json!({ "app": app }))))),
         Command::Windows { app } => Ok(("windows.list", Some(map_from(json!({ "app": app }))))),
         Command::Snapshot {
             app,

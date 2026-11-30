@@ -626,4 +626,83 @@ struct DaemonServerTests {
             #expect(resp.id == UInt64(i))
         }
     }
+
+    @Test(
+        "press_key allows curated safe editing shortcuts and blocks OS/clipboard/destructive chords"
+    )
+    func keyChordAllowlistAndBlocklist() {
+        for safe in [
+            "return", "tab", "escape", "shift+tab", "shift+left",
+            "cmd+a", "cmd+z", "cmd+shift+z", "command+f", "cmd+g",
+            "cmd+shift+g", "cmd+b", "cmd+i", "cmd+u", "cmd+n", "cmd+l",
+            "cmd+left", "cmd+shift+right",
+        ] {
+            #expect(AXEngine.parseAllowedKey(safe) != nil, "expected '\(safe)' to be allowed")
+        }
+
+        for blocked in [
+            "cmd+q", "cmd+w", "cmd+tab", "cmd+space", "cmd+c", "cmd+v", "cmd+x",
+            "cmd+s", "cmd+p", "cmd+h", "cmd+m", "cmd+opt+esc", "ctrl+opt+cmd+esc",
+            "ctrl+c", "opt+tab", "cmd+backspace", "cmd+delete", "cmd+a+b", "",
+        ] {
+            #expect(AXEngine.parseAllowedKey(blocked) == nil, "expected '\(blocked)' to be blocked")
+        }
+    }
+
+    @Test("app.focus refuses hard-denied and unallowlisted apps and audits denial")
+    func focusAppEnforcesAllowlistAndAudits() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mcuf-\(UUID().uuidString.prefix(8))")
+        let policy = DaemonPolicy(allowedBundleIDs: ["dev.mycomputeruse.fixture"])
+        let cfg = DaemonConfig(
+            socketDir: dir.appendingPathComponent("run").path,
+            socketName: "focus.sock",
+            policy: policy,
+            requirePeerAuth: false
+        )
+        let daemon = DaemonRuntime(config: cfg, audit: AuditLogger(logDirectory: dir))
+        try daemon.start()
+        defer {
+            daemon.stop()
+            try? FileManager.default.removeItem(at: dir)
+        }
+
+        var fd: Int32 = -1
+        #expect(unsafe cua_connect_unix_socket(daemon.socketPath, 3000, &fd) == 0)
+        defer { close(fd) }
+
+        var buf = [UInt8](repeating: 0, count: 4096)
+        let enc = JSONEncoder()
+        let dec = JSONDecoder()
+
+        let createReq = RpcRequest(
+            id: 1,
+            method: "session.create",
+            params: ["allow_apps": .array([.string("dev.mycomputeruse.fixture")])]
+        )
+        try FrameCodec.writeFrame(fd: fd, payload: enc.encode(createReq))
+        let createResp = try dec.decode(
+            RpcResponse.self, from: try FrameCodec.readFrame(fd: fd, buffer: &buf))
+        let sid = try #require(createResp.result?["session_id"]?.stringValue)
+
+        let focusDenied = RpcRequest(
+            id: 2,
+            method: "app.focus",
+            sessionId: sid,
+            params: ["app": .string("com.apple.KeychainAccess")]
+        )
+        try FrameCodec.writeFrame(fd: fd, payload: enc.encode(focusDenied))
+        let deniedResp = try dec.decode(
+            RpcResponse.self, from: try FrameCodec.readFrame(fd: fd, buffer: &buf))
+        #expect(!deniedResp.ok)
+        #expect(deniedResp.error?.code == "app_hard_denied")
+
+        let files = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        let auditFile = try #require(
+            files.first { $0.hasPrefix("audit-") && $0.hasSuffix(".jsonl") })
+        let auditText = try String(
+            contentsOfFile: dir.appendingPathComponent(auditFile).path, encoding: .utf8)
+        #expect(auditText.contains("\"method\":\"app.focus\""))
+        #expect(auditText.contains("\"code\":\"app_hard_denied\""))
+    }
 }

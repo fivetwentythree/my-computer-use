@@ -213,6 +213,8 @@ for m in ["click", "set_value", "type_text", "press_key", "scroll"]:
     assert tools[m]["annotations"]["destructiveHint"] is True, f"{m} missing destructiveHint=true"
 for r in ["daemon_status", "list_apps", "list_windows", "get_app_state", "wait_for"]:
     assert tools[r]["annotations"]["readOnlyHint"] is True, f"{r} missing readOnlyHint=true"
+assert tools["focus_app"]["annotations"]["destructiveHint"] is False, "focus_app destructiveHint mismatch"
+assert tools["focus_app"]["annotations"]["idempotentHint"] is True, "focus_app idempotentHint mismatch"
 print("MCP_ANNOTATIONS_OK:", len(tools), "tools")
 PY
 

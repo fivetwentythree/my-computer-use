@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import CoreGraphics
 import CuaPeerAuthC
@@ -168,6 +169,7 @@ public struct CapturedSnapshot: @unchecked Sendable {
     public let windowId: CGWindowID
     public let windowTitle: String
     public let windowBounds: CGRect
+    public let windowOnScreen: Bool
     public let treeHash: UInt64
     public let elements: ContiguousArray<StoredElement>
     public let secureFieldRects: [CGRect]
@@ -244,8 +246,10 @@ public enum AXEngine {
     ]
 
     public static func listWindows(for pid: pid_t) -> [WindowDescriptor] {
+        // Include off-Space / background app windows (not just optionOnScreenOnly) so
+        // snapshots don't spuriously fail when a window briefly loses on-screen status.
         guard
-            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
+            let list = CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID)
                 as? [[String: Any]]
         else { return [] }
         var out: [WindowDescriptor] = []
@@ -259,7 +263,7 @@ public enum AXEngine {
                 bounds.width > 1, bounds.height > 1
             else { continue }
             let title = (info[kCGWindowName as String] as? String) ?? ""
-            let onScreen = (info[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue ?? true
+            let onScreen = (info[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue ?? false
             out.append(
                 WindowDescriptor(
                     windowId: CGWindowID(num.uint32Value),
@@ -270,7 +274,63 @@ public enum AXEngine {
                 )
             )
         }
-        return out
+        // Prefer on-screen normal-layer windows first while preserving Z-order within each group.
+        let onScreenNormal = out.filter { $0.onScreen && $0.layer == 0 }
+        let onScreenOther = out.filter { $0.onScreen && $0.layer != 0 }
+        let offScreenNormal = out.filter { !$0.onScreen && $0.layer == 0 }
+        return onScreenNormal + onScreenOther + offScreenNormal
+    }
+
+    public static func focusApp(
+        target: VerifiedTargetApp,
+        validateGuard: () throws -> Void
+    ) throws -> (activated: Bool, raisedWindow: Bool, detail: String) {
+        try validateGuard()
+        guard let running = NSRunningApplication(processIdentifier: target.pid),
+            !running.isTerminated
+        else {
+            throw AXEngineError.actionFailed("App '\(target.bundleID)' is no longer running")
+        }
+        let activated = running.activate()
+
+        let appEl = AXUIElementCreateApplication(target.pid)
+        AXUIElementSetMessagingTimeout(appEl, 1.5)
+        var targetWin: AXUIElement?
+        var winRef: CFTypeRef?
+        if unsafe AXUIElementCopyAttributeValue(
+            appEl, kAXFocusedWindowAttribute as CFString, &winRef) == .success,
+            let winRef
+        {
+            targetWin = (winRef as! AXUIElement)
+        } else {
+            var winsRef: CFTypeRef?
+            if unsafe AXUIElementCopyAttributeValue(
+                appEl, kAXWindowsAttribute as CFString, &winsRef) == .success,
+                let wins = winsRef as? [AXUIElement],
+                let first = wins.first
+            {
+                targetWin = first
+            }
+        }
+
+        var raisedWindow = false
+        if let win = targetWin {
+            var minRef: CFTypeRef?
+            if unsafe AXUIElementCopyAttributeValue(
+                win, kAXMinimizedAttribute as CFString, &minRef) == .success,
+                (minRef as? Bool) == true
+            {
+                _ = AXUIElementSetAttributeValue(
+                    win, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            }
+            if AXUIElementPerformAction(win, kAXRaiseAction as CFString) == .success {
+                raisedWindow = true
+            }
+        }
+        Thread.sleep(forTimeInterval: 0.08)
+        let detail =
+            "Activated \(target.bundleID) (pid \(target.pid), frontmost=\(running.isActive), raised_window=\(raisedWindow))"
+        return (activated || running.isActive, raisedWindow, detail)
     }
 
     public static func captureSnapshot(
@@ -302,11 +362,16 @@ public enum AXEngine {
         } else {
             guard
                 let best = windows.first(where: {
-                    $0.layer == 0 && $0.bounds.width * $0.bounds.height >= 4000
+                    $0.onScreen && $0.layer == 0 && $0.bounds.width * $0.bounds.height >= 4000
                 })
+                    ?? windows.first(where: {
+                        $0.layer == 0 && $0.bounds.width * $0.bounds.height >= 4000
+                    })
                     ?? windows.first
             else {
-                throw AXEngineError.noWindowFound("No on-screen window for \(target.bundleID)")
+                throw AXEngineError.noWindowFound(
+                    "No window found for \(target.bundleID); call focus_app or open a document window"
+                )
             }
             chosenCG = best
         }
@@ -484,6 +549,7 @@ public enum AXEngine {
             windowId: chosenCG.windowId,
             windowTitle: windowTitle,
             windowBounds: chosenCG.bounds,
+            windowOnScreen: chosenCG.onScreen,
             treeHash: treeHash,
             elements: elements,
             secureFieldRects: secureRects,
@@ -760,30 +826,118 @@ public enum AXEngine {
         return ("delivered_unverified", "Posted \(utf16.count) UTF-16 units via CGEvent.postToPid")
     }
 
+    public struct AllowedKeySpec: Equatable, Sendable {
+        public let canonical: String
+        public let keyCode: CGKeyCode
+        public let flags: CGEventFlags
+    }
+
+    private static let singleKeyCodes: [String: CGKeyCode] = [
+        "return": 36, "enter": 36, "tab": 48, "space": 49, "backspace": 51,
+        "escape": 53, "esc": 53, "left": 123, "right": 124, "down": 125, "up": 126,
+        "delete": 117, "home": 115, "end": 119, "page_up": 116, "page_down": 121,
+    ]
+
+    // Strictly curated benign in-app editing/navigation chords.
+    // Deliberately excludes OS-level, destructive, and clipboard chords (cmd+q/w/tab/space/c/v/x/s/p).
+    private static let safeShiftKeyCodes: [String: CGKeyCode] = [
+        "tab": 48, "return": 36, "enter": 36,
+        "left": 123, "right": 124, "down": 125, "up": 126,
+    ]
+
+    private static let safeCmdKeyCodes: [String: CGKeyCode] = [
+        "a": 0, "z": 6, "f": 3, "g": 5, "b": 11, "i": 34, "u": 32, "n": 45, "l": 37,
+        "left": 123, "right": 124, "down": 125, "up": 126,
+    ]
+
+    private static let safeCmdShiftKeyCodes: [String: CGKeyCode] = [
+        "z": 6, "g": 5, "left": 123, "right": 124, "down": 125, "up": 126,
+    ]
+
+    public static func parseAllowedKey(_ raw: String) -> AllowedKeySpec? {
+        let parts =
+            raw
+            .split(separator: "+")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        guard let base = parts.last else { return nil }
+        if parts.count == 1 {
+            guard let code = singleKeyCodes[base] else { return nil }
+            return AllowedKeySpec(canonical: base, keyCode: code, flags: [])
+        }
+        var hasCmd = false
+        var hasShift = false
+        for mod in parts.dropLast() {
+            switch mod {
+            case "cmd", "command", "meta":
+                if hasCmd { return nil }
+                hasCmd = true
+            case "shift":
+                if hasShift { return nil }
+                hasShift = true
+            default:
+                // Control, Option/Alt, and unknown modifiers are blocked.
+                return nil
+            }
+        }
+        if hasCmd && hasShift {
+            guard let code = safeCmdShiftKeyCodes[base] else { return nil }
+            return AllowedKeySpec(
+                canonical: "cmd+shift+\(base)",
+                keyCode: code,
+                flags: [.maskCommand, .maskShift]
+            )
+        }
+        if hasCmd {
+            guard let code = safeCmdKeyCodes[base] else { return nil }
+            return AllowedKeySpec(canonical: "cmd+\(base)", keyCode: code, flags: [.maskCommand])
+        }
+        if hasShift {
+            guard let code = safeShiftKeyCodes[base] else { return nil }
+            return AllowedKeySpec(canonical: "shift+\(base)", keyCode: code, flags: [.maskShift])
+        }
+        return nil
+    }
+
     public static func performPressKey(
         target: VerifiedTargetApp,
         key: String,
         validateGuard: () throws -> Void
     ) throws -> (deliveryStatus: String, detail: String) {
         try validateGuard()
-        let keyMap: [String: CGKeyCode] = [
-            "return": 36, "enter": 36, "tab": 48, "space": 49, "backspace": 51,
-            "escape": 53, "esc": 53, "left": 123, "right": 124, "down": 125, "up": 126,
-            "delete": 117, "home": 115, "end": 119, "page_up": 116, "page_down": 121,
-        ]
-        let lower = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard let code = keyMap[lower] else {
+        guard let spec = parseAllowedKey(key) else {
             throw AXEngineError.actionFailed(
-                "Unsupported key '\(key)' (modifier chords blocked by default)")
+                "Unsupported or blocked key '\(key)' (only safe navigation and allowlisted editing chords are permitted)"
+            )
         }
-        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
-            let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
+        // Refuse posting keys into an AXSecureTextField.
+        let appEl = AXUIElementCreateApplication(target.pid)
+        var focusedRef: CFTypeRef?
+        if unsafe AXUIElementCopyAttributeValue(
+            appEl, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+            let focusedRef
+        {
+            let focused = focusedRef as! AXUIElement
+            var subroleRef: CFTypeRef?
+            if unsafe AXUIElementCopyAttributeValue(
+                focused, kAXSubroleAttribute as CFString, &subroleRef) == .success,
+                (subroleRef as? String) == "AXSecureTextField"
+            {
+                throw SecurityError.secureInputActive
+            }
+        }
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: spec.keyCode, keyDown: true),
+            let up = CGEvent(keyboardEventSource: nil, virtualKey: spec.keyCode, keyDown: false)
         else {
             throw AXEngineError.actionFailed("Unable to allocate key CGEvent")
         }
+        if !spec.flags.isEmpty {
+            down.flags = spec.flags
+            up.flags = spec.flags
+        }
         down.postToPid(target.pid)
         up.postToPid(target.pid)
-        return ("delivered_unverified", "Posted key '\(lower)' to pid \(target.pid)")
+        return ("delivered_unverified", "Posted key '\(spec.canonical)' to pid \(target.pid)")
     }
 
     public static func performScroll(
