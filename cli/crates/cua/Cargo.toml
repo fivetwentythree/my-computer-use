@@ -1,0 +1,14 @@
+[package]
+name = "cua"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+clap = { version = "4.6", features = ["derive", "env"] }
+cua-proto = { path = "../cua-proto" }
+rmcp = { version = "3.12", default-features = false, features = ["server", "transport-io", "macros", "schemars"] }
+schemars = "1.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["rt", "macros", "io-std"] }

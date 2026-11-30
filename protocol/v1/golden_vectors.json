@@ -1,0 +1,86 @@
+{
+  "protocol_version": 1,
+  "max_frame_bytes": 4194304,
+  "requests": [
+    {
+      "v": 1,
+      "id": 1,
+      "method": "daemon.status",
+      "session_id": null,
+      "params": null
+    },
+    {
+      "v": 1,
+      "id": 2,
+      "method": "session.create",
+      "session_id": null,
+      "params": {
+        "allow_apps": ["dev.mycomputeruse.fixture"],
+        "ttl_seconds": 600,
+        "max_actions": 100
+      }
+    },
+    {
+      "v": 1,
+      "id": 3,
+      "method": "snapshot.capture",
+      "session_id": "ses_golden_001",
+      "params": {
+        "app": "dev.mycomputeruse.fixture",
+        "tree_mode": "interactive",
+        "screenshot": "none",
+        "max_nodes": 512,
+        "max_depth": 32,
+        "max_dimension": 1024
+      }
+    },
+    {
+      "v": 1,
+      "id": 4,
+      "method": "input.click",
+      "session_id": "ses_golden_001",
+      "params": {
+        "app": "dev.mycomputeruse.fixture",
+        "element_index": 2,
+        "click_count": 1,
+        "button": "left",
+        "fingerprint": {
+          "role": "AXButton",
+          "subrole": null,
+          "identifier": "normal-button",
+          "title": "Normal Action",
+          "window_id": 42,
+          "frame": [24.0, 26.0, 190.0, 34.0]
+        }
+      }
+    }
+  ],
+  "responses": [
+    {
+      "v": 1,
+      "id": 1,
+      "ok": true,
+      "result": {
+        "version": "0.1.0",
+        "pid": 12345,
+        "tcc_accessibility": true,
+        "tcc_screen_recording": true,
+        "secure_input_active": false,
+        "killed": false,
+        "active_sessions": 0,
+        "uptime_ms": 420
+      },
+      "error": null
+    },
+    {
+      "v": 1,
+      "id": 4,
+      "ok": false,
+      "result": null,
+      "error": {
+        "code": "stale_fingerprint",
+        "message": "Target element changed since snapshot; re-capture before acting."
+      }
+    }
+  ]
+}

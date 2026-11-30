@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://my-computer-use.local/protocol/v1/schema.json",
+  "title": "MyComputerUse IPC Protocol v1",
+  "type": "object",
+  "$defs": {
+    "RpcRequest": {
+      "type": "object",
+      "required": ["v", "id", "method"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "type": "integer", "const": 1 },
+        "id": { "type": "integer", "minimum": 1 },
+        "method": {
+          "type": "string",
+          "enum": [
+            "daemon.status",
+            "daemon.kill",
+            "session.create",
+            "session.revoke",
+            "apps.list",
+            "windows.list",
+            "snapshot.capture",
+            "input.click",
+            "input.set_value",
+            "input.type_text",
+            "input.press_key",
+            "input.scroll",
+            "wait.for"
+          ]
+        },
+        "session_id": { "type": ["string", "null"] },
+        "params": { "type": ["object", "null"] }
+      }
+    },
+    "RpcError": {
+      "type": "object",
+      "required": ["code", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    },
+    "RpcResponse": {
+      "type": "object",
+      "required": ["v", "id", "ok"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "type": "integer", "const": 1 },
+        "id": { "type": "integer", "minimum": 1 },
+        "ok": { "type": "boolean" },
+        "result": { "type": ["object", "null"] },
+        "error": {
+          "anyOf": [{ "$ref": "#/$defs/RpcError" }, { "type": "null" }]
+        }
+      }
+    },
+    "ElementFingerprint": {
+      "type": "object",
+      "required": ["role", "window_id", "frame"],
+      "additionalProperties": false,
+      "properties": {
+        "role": { "type": "string" },
+        "subrole": { "type": ["string", "null"] },
+        "identifier": { "type": ["string", "null"] },
+        "title": { "type": ["string", "null"] },
+        "window_id": { "type": "integer", "minimum": 0 },
+        "frame": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      }
+    },
+    "ElementSummary": {
+      "type": "object",
+      "required": ["index", "role", "enabled", "focused", "actions", "frame", "fingerprint"],
+      "additionalProperties": false,
+      "properties": {
+        "index": { "type": "integer", "minimum": 0 },
+        "role": { "type": "string" },
+        "subrole": { "type": ["string", "null"] },
+        "identifier": { "type": ["string", "null"] },
+        "title": { "type": ["string", "null"] },
+        "value": { "type": ["string", "null"] },
+        "enabled": { "type": "boolean" },
+        "focused": { "type": "boolean" },
+        "actions": { "type": "array", "items": { "type": "string" } },
+        "frame": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "fingerprint": { "$ref": "#/$defs/ElementFingerprint" }
+      }
+    }
+  }
+}

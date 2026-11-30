@@ -1,0 +1,15 @@
+# Default-deny policy for MyComputerUse.app
+# Copy to ~/.config/my-cua/policy.toml with permissions 0600.
+# Zero apps are accessible unless explicitly listed in allowed_bundle_ids.
+
+allowed_bundle_ids = []
+allowed_team_ids = []
+pinned_client_cdhashes = []
+allow_coordinate_clicks = false
+max_session_ttl_seconds = 1800
+max_actions_per_session = 200
+max_actions_per_minute = 60
+ax_timeout_seconds = 1.5
+max_screenshot_dimension = 1024
+jpeg_quality = 0.78
+redact_secrets = true

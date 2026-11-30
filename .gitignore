@@ -1,0 +1,10 @@
+.DS_Store
+.build/
+dist/
+target/
+*.trace
+*.xcresult
+fixtures/FixtureApp/.build/
+harness/BaselineProbe/.build/
+daemon/.build/
+cli/target/
