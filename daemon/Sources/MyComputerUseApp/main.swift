@@ -1,5 +1,7 @@
 import AppKit
+import ApplicationServices
 import Carbon.HIToolbox
+import CoreGraphics
 import CuaCore
 import Foundation
 import ServiceManagement
@@ -545,6 +547,7 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
     }
 
     @objc private func onOpenAccessibility() {
+        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
         if let url = URL(
             string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
         {
@@ -553,6 +556,7 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
     }
 
     @objc private func onOpenScreenRecording() {
+        _ = CGRequestScreenCaptureAccess()
         if let url = URL(
             string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
         {
