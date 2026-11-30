@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="assets/app-icon.png" alt="MyComputerUse app icon" width="96" height="96" />
+</p>
+
 # MyComputerUse
 
 I wanted AI agents to actually use apps on my daily-driver Mac without handing them the keys to 1Password, Keychain, or an open local socket. Existing tools felt way too loose for a real personal machine, so I built the one I wanted to run myself.

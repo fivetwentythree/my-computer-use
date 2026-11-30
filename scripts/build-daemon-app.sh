@@ -35,8 +35,10 @@ mkdir -p "${app_root}/Contents/MacOS" "${app_root}/Contents/Resources" "${app_ro
 cp "${bin_dir}/MyComputerUse" "${app_root}/Contents/MacOS/MyComputerUse"
 chmod 755 "${app_root}/Contents/MacOS/MyComputerUse"
 
-# Generate native macOS .icns app icon
-swift "${repo_root}/scripts/generate-icon.swift" "${app_root}/Contents/Resources/AppIcon.icns"
+# Build native macOS .icns app icon from assets/app-icon.png
+swift "${repo_root}/scripts/generate-icon.swift" \
+    "${repo_root}/assets/app-icon.png" \
+    "${app_root}/Contents/Resources/AppIcon.icns"
 
 # Embed the signed Rust CLI helper inside the .app bundle if built
 if [[ -x "${repo_root}/dist/cua" ]]; then
