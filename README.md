@@ -1,100 +1,66 @@
 # MyComputerUse
 
-A minimal, deeply hardened, standalone macOS computer-use daemon and CLI/MCP bridge built in **Swift 6.2** and **Rust**.
+I wanted AI agents to actually use apps on my daily-driver Mac without handing them the keys to 1Password, Keychain, or an open local socket. Existing tools felt way too loose for a real personal machine, so I built the one I wanted to run myself.
 
-Designed for daily-driver macOS security and ultra-low overhead:
-- **Single Trusted Computing Base (TCB):** `MyComputerUse.app` (~680 KB native Swift 6.2 menu bar app) is the sole holder of macOS `Accessibility` and `Screen Recording` TCC grants.
-- **Cryptographic IPC Attestation:** Local `0600` Unix domain socket inside a `0700` directory. Every connecting peer is verified via `LOCAL_PEERTOKEN` + `SecCodeCopyGuestWithAttributes` + `CS_RUNTIME` + `LightweightCodeRequirements` (`SecTaskValidateForRequirement`) + Team ID / CDHash pinning, and rejected if carrying injection entitlements (`get-task-allow`, `disable-library-validation`, `allow-dyld-environment-variables`).
-- **Default-Deny + Immutable Hard-Deny:** Requires an owner-only `0600` allowlist (`~/.config/my-cua/policy.toml`). Permanently blocks password managers (case-insensitive), Apple Passwords, Keychain Access, System Settings, SecurityAgent, and self-PID. Fails closed on macOS `IsSecureEventInputEnabled()`, screen lock, and hardware kill switch (`⌃⌥⌘⎋`).
-- **Lean & Fast:** Batched `AXUIElementCopyMultipleAttributeValues`, GPU-downscaled `SCScreenshotManager` with black-box `AXSecureTextField` masking, persistent authenticated MCP UDS connection, flat RSS across runs, and `0` leaked bytes verified via `leaks --atExit`.
-- **Standalone & Future-Proof:** One thin Rust `cua` binary (`#![forbid(unsafe_code)]`, ~2.3 MB) exposing both a stateful CLI and a standard MCP stdio server (`cua mcp`) that plugs into Claude Code, Codex, Cursor, OpenCode, or any future agent.
+It is two small native pieces:
 
----
+- **`MyComputerUse.app`** (Swift 6.2, ~740 KB): a quiet menu bar app that is the *only* thing holding your Accessibility and Screen Recording permissions.
+- **`cua`** (Rust, ~2.4 MB): a fast CLI and MCP stdio server that connects Claude Code, Codex, Cursor, or your own scripts to the daemon.
 
-## Install & Use in 60 Seconds
+## Why I trust it on my own Mac
 
-### Option A: Drag-and-Drop DMG (End Users)
-1. Open `dist/MyComputerUse-0.1.0-arm64.dmg` and drag **MyComputerUse.app** into **Applications**.
-2. Launch **MyComputerUse.app** (a shield icon appears in your menu bar).
-3. Click the shield icon in the menu bar:
-   - Click **Grant Accessibility Permission…** and enable `MyComputerUse`.
-   - Click **Grant Screen Recording Permission…** and enable `MyComputerUse`.
-   - Click **Install CLI (`~/.local/bin/cua`)**.
-   - Click **Allowed Apps → Add App…** (or pick any app under **Running Apps**) to allowlist apps with one click—no bundle IDs or manual TOML editing needed.
-4. Verify in Terminal:
-   ```bash
-   cua doctor
-   ```
+- **Default-deny.** Nothing is controllable until you explicitly allow it from the menu bar (`Allowed Apps -> Add App...` or `Running Apps`). Agents cannot edit or reload the allowlist.
+- **Hard-blocked sensitive apps.** Password managers, Apple Passwords, Keychain Access, System Settings, and SecurityAgent are permanently off-limits.
+- **Verified local IPC.** Every client connecting over the Unix socket is checked with macOS code signing, Hardened Runtime, Team ID / CDHash, and rejected if it has debugger/injection entitlements.
+- **Instant kill switch.** Press `Ctrl+Option+Cmd+Esc` at any time (or lock your screen) to revoke every active session immediately. Automation also pauses automatically whenever macOS Secure Event Input is active, and password fields are never read or exposed in screenshots.
+- **Tiny footprint.** Batched Accessibility reads, GPU-downscaled screenshots, flat memory usage, and zero network ports open.
 
-### Option B: Build & Install from Source
-Requires macOS 14+, Swift 6.2+, Rust 1.85+, and a valid `Apple Development` or `Developer ID Application` signing certificate in your Keychain.
+## Get started
+
+### Install
+
+Open the `.dmg` and drag **MyComputerUse.app** into **Applications**, or build and install straight from source (needs macOS 14+, Swift 6.2+, Rust, and a signing cert in your Keychain):
 
 ```bash
-make install          # builds, signs, installs /Applications/MyComputerUse.app & ~/.local/bin/cua
-make dmg              # produces dist/MyComputerUse-0.1.0-arm64.dmg + .sha256
+make install
 ```
 
----
+### Set up
 
-## Connect to Any AI Agent (MCP Stdio)
+1. Open **MyComputerUse.app** and click the shield icon in your menu bar.
+2. Grant **Accessibility** and **Screen Recording** when prompted.
+3. Click **Install CLI (`~/.local/bin/cua`)**.
+4. Pick the apps you want agents to use under **Allowed Apps**.
+5. Check everything is green:
 
-Generate ready-to-paste config snippets for your client:
+```bash
+cua doctor
+```
+
+### Connect your agent
 
 ```bash
 cua mcp-config claude
 cua mcp-config codex
 cua mcp-config cursor
-cua mcp-config generic
 ```
 
-Or use the CLI directly from scripts or agents:
+Or drive it straight from the terminal:
 
 ```bash
-cua status
 SESSION=$(cua session start --allow com.apple.TextEdit | jq -r .result.session_id)
 cua --session "$SESSION" snapshot com.apple.TextEdit
 cua --session "$SESSION" click com.apple.TextEdit 0
-cua --session "$SESSION" set-value com.apple.TextEdit 2 "Hello world"
-cua kill   # emergency revoke (or press Ctrl+Option+Cmd+Esc)
+cua --session "$SESSION" set-value com.apple.TextEdit 2 "Hello"
+cua kill
 ```
 
----
-
-## Policy (`~/.config/my-cua/policy.toml`)
-
-`MyComputerUse.app` creates a strict default-deny `0600` policy file on first launch (or run `cua init`). Only a human editing this file and clicking **Reload Policy** in the menu bar can widen allowed apps—agents cannot modify or reload policy over IPC.
-
-```toml
-allowed_bundle_ids = ["com.apple.TextEdit"]
-allow_coordinate_clicks = false
-max_session_ttl_seconds = 1800
-max_actions_per_session = 200
-max_actions_per_minute = 60
-ax_timeout_seconds = 1.5
-max_screenshot_dimension = 1024
-jpeg_quality = 0.78
-redact_secrets = true
-```
-
----
-
-## Public Release Notarization (Developer ID)
-
-To distribute a Gatekeeper-approved DMG that anyone can download and run with zero macOS warnings:
+## Development
 
 ```bash
-export MCU_CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"
-export MCU_NOTARY_PROFILE="your-notarytool-profile"
-make dmg
-```
-
----
-
-## Verification & Development
-
-```bash
-make lint             # swift format --strict + cargo clippy -- -D warnings -W clippy::pedantic
-make test             # Swift Testing + Rust workspace & proptest
-make oracle           # Adversarial security & performance oracle (writes artifacts/after.json)
-make uninstall        # Removes /Applications/MyComputerUse.app and ~/.local/bin/cua
+make lint       # swift format + clippy pedantic
+make test       # Swift & Rust tests
+make oracle     # adversarial security & perf checks
+make dmg        # build signed DMG (set MCU_CODESIGN_IDENTITY & MCU_NOTARY_PROFILE to notarize)
+make uninstall  # remove app and CLI symlink
 ```
