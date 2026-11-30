@@ -469,8 +469,9 @@ struct EngineTests {
 struct DaemonServerTests {
     @Test("Socket directory is 0700, socket is 0600, and concurrent status/kill works")
     func daemonSocketPermissionsAndControlPlane() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let baseDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("mcu-\(UUID().uuidString.prefix(8))")
+        let dir = baseDir.appendingPathComponent("sub/run")
         let policy = DaemonPolicy(allowedBundleIDs: ["dev.mycomputeruse.fixture"])
         let cfg = DaemonConfig(
             socketDir: dir.path,
@@ -478,11 +479,11 @@ struct DaemonServerTests {
             policy: policy,
             requirePeerAuth: false
         )
-        let daemon = DaemonRuntime(config: cfg, audit: AuditLogger(logDirectory: dir))
+        let daemon = DaemonRuntime(config: cfg, audit: AuditLogger(logDirectory: baseDir))
         try daemon.start()
         defer {
             daemon.stop()
-            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.removeItem(at: baseDir)
         }
 
         let dirAttrs = try FileManager.default.attributesOfItem(atPath: dir.path)

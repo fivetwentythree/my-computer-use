@@ -238,6 +238,12 @@ public final class DaemonRuntime: @unchecked Sendable {
     }
 
     public func start() throws {
+        let parentDir = URL(fileURLWithPath: config.socketDir).deletingLastPathComponent()
+        try FileManager.default.createDirectory(
+            at: parentDir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
         var fd: Int32 = -1
         var pathBuf = [CChar](repeating: 0, count: 256)
         let err = unsafe pathBuf.withUnsafeMutableBufferPointer { buf -> Int32 in

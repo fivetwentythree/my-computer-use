@@ -105,6 +105,9 @@ private final class DaemonAppDelegate: NSObject, NSApplicationDelegate, NSMenuDe
             setupStatusMenu()
         } catch {
             FileHandle.standardError.write(Data("MyComputerUse failed to start: \(error)\n".utf8))
+            if autoInitPolicy {
+                showAlert(title: "MyComputerUse Failed to Start", message: "\(error)")
+            }
             NSApp.terminate(nil)
         }
     }
